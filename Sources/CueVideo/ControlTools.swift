@@ -367,7 +367,9 @@ enum ControlTools {
             let auto = a["auto"] as? Bool == true
             if auto {
                 guard !e.hasExposure else { throw fail("Give auto, or gain, shutter and iris, not both.") }
-                guard x.hasAutoMode else { throw fail("\(c.name) has no single auto exposure mode Churchfront Video can set. That works on VISCA cameras.") }
+                // VISCA cameras all take the one auto exposure command, even when they don't answer
+                // exposure inquiries (Fomako K20UH), so this is how a manual exposure gets undone.
+                guard x.hasAutoMode || c.proto != .canonXC else { throw fail("\(c.name) has no single auto exposure mode Churchfront Video can set. That works on VISCA cameras.") }
                 ptz.autoExposure(camera: c.id)
             }
             guard auto || e.hasExposure || e.hasWhiteBalance else { throw fail("Give gain, shutter, iris, white_balance and/or auto.") }
