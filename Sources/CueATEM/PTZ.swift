@@ -221,6 +221,9 @@ protocol PTZLink: AnyObject {
 
 extension PTZLink {
     func readShotPosition(_ done: @escaping (PTZPosition?) -> Void) { readPosition(done) }
+    /// Sends raw VISCA bytes and gives back every message the camera sent in the next `wait`
+    /// seconds, for working out a new camera's commands. Only VISCA cameras do anything.
+    func raw(_ bytes: [UInt8], inquiry: Bool, wait: Double, _ done: @escaping ([[UInt8]]) -> Void) { done([]) }
 }
 
 // MARK: - VISCA
@@ -290,6 +293,8 @@ final class VISCALink: PTZLink {
     private var online = false { didSet { if online != oldValue { onState?(online) } } }
     // Reading the position. Only touched on `queue`.
     private var rx: [UInt8] = []
+    /// Messages collected for a raw send (see raw), nil when nobody is listening.
+    private var rawHeard: [[UInt8]]? = nil
     /// Who is waiting for the position, and whether they want the camera's own counts (to save
     /// a shot that goTo can return to exactly) or degrees (for auto tracking).
     private var posWaiters: [(counts: Bool, done: (PTZPosition?) -> Void)] = []
@@ -385,6 +390,17 @@ final class VISCALink: PTZLink {
         }
     }
 
+    func raw(_ bytes: [UInt8], inquiry: Bool, wait: Double, _ done: @escaping ([[UInt8]]) -> Void) {
+        rawHeard = []
+        // A raw inquiry isn't one of ours: keep its answer away from the exposure and position readers.
+        send(bytes, inquiry: inquiry)
+        queue.asyncAfter(deadline: .now() + wait) { [weak self] in
+            let heard = self?.rawHeard ?? []
+            self?.rawHeard = nil
+            done(heard)
+        }
+    }
+
     func send(_ visca: [UInt8], inquiry: Bool = false) {
         guard let conn else { return }
         if camera.proto == .rawTCP {
@@ -473,9 +489,15 @@ final class VISCALink: PTZLink {
         while let end = rx.firstIndex(of: 0xFF) {
             let m = Array(rx[...end])
             rx.removeSubrange(...end)
+            rawHeard?.append(m)
             guard m.count >= 3, m[1] == 0x50 || m[1] == 0x60, !pending.isEmpty else { continue }
             // A refusal: of the oldest inquiry, as far as anyone can tell.
-            guard m[1] == 0x50 else { pending.removeFirst(); continue }
+            guard m[1] == 0x50 else {
+                // Some cameras (Fomako K20UH) refuse the color temperature inquiry, the last of the
+                // exposure reads: report what was read anyway, or nothing ever comes back.
+                if pending.removeFirst().kind == .colorTemp { finishExposure() }
+                continue
+            }
             // The camera answers its lens and picture questions in the order asked, but pan
             // and tilt are a separate part of it and can answer before or after them. So an
             // answer goes to the oldest inquiry it has the right shape for.
@@ -506,17 +528,21 @@ final class VISCALink: PTZLink {
                 reading.value.wb = [0x00: "auto", 0x01: "tungsten", 0x02: "daylight", 0x20: "kelvin"][low] ?? "custom"
             case .colorTemp:
                 reading.value.kelvin = min(units.kelvinTop, units.kelvinBase + low * units.kelvinStep)
-                reading.gainIsLevel = true
-                reading.hasAutoMode = true
-                reading.gainList = Array(0...units.gainMax)
-                reading.shutterList = units.shutter.values.sorted()
-                reading.irisList = units.iris.values.sorted()
-                reading.kelvinList = Array(stride(from: units.kelvinBase, through: units.kelvinTop, by: units.kelvinStep))
-                lastExposure = reading
-                onExposure?(reading)
+                finishExposure()
             }
         }
         if rx.count > 256 { rx.removeAll() }
+    }
+
+    private func finishExposure() {
+        reading.gainIsLevel = true
+        reading.hasAutoMode = true
+        reading.gainList = Array(0...units.gainMax)
+        reading.shutterList = units.shutter.values.sorted()
+        reading.irisList = units.iris.values.sorted()
+        reading.kelvinList = Array(stride(from: units.kelvinBase, through: units.kelvinTop, by: units.kelvinStep))
+        lastExposure = reading
+        onExposure?(reading)
     }
 
     /// Gain, shutter, iris and white balance as they are now, reported through onExposure.
@@ -1051,6 +1077,11 @@ public final class PTZController: ObservableObject {
     /// horizontal angle of view in hundredths of a degree), on main; nil if it can't say.
     public func readPosition(camera: UUID, _ done: @escaping (PTZPosition?) -> Void) {
         with(camera) { $0.readPosition { p in DispatchQueue.main.async { done(p) } } }
+    }
+
+    /// Raw VISCA to one camera, with every message it sends back in the next `wait` seconds.
+    public func rawVISCA(camera: UUID, bytes: [UInt8], inquiry: Bool, wait: Double = 0.5, _ done: @escaping ([[UInt8]]) -> Void) {
+        with(camera) { $0.raw(bytes, inquiry: inquiry, wait: wait) { r in DispatchQueue.main.async { done(r) } } }
     }
 
     /// Pan and tilt for auto tracking: speeds -1 to 1, sent as given, without counting as a manual move.

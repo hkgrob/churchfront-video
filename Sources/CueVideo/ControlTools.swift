@@ -91,6 +91,8 @@ enum ControlTools {
         tool("set_tracking_shot", "Reframe a tracking camera as a different follow shot: shoulders up, waist up or full length.",
              ["camera": camera, "shot": choice("Follow shot size.", ["shoulders", "waist", "full"]), "allow_live": allowLive], required: ["shot"]),
         tool("stop_tracking", "Stop auto tracking on a camera, or on every camera with all: true.", ["camera": camera, "all": bool("Stop every camera.")]),
+        tool("visca_raw", "For setting up a new make of VISCA camera: send raw VISCA bytes (hex, such as \"81 09 04 4B FF\") and get back every message the camera answers within wait_ms. Commands change the camera; inquiries (81 09 ...) only read.",
+             ["camera": camera, "hex": str("The VISCA message in hex, spaces allowed, ending in FF."), "wait_ms": int("How long to listen for answers, 100 to 3000 (default 500)."), "allow_live": allowLive], required: ["hex"]),
         tool("camera_home", "Send a camera to its home position (pan and tilt 0).", ["camera": camera, "allow_live": allowLive]),
         tool("set_exposure", "Set a camera's gain, shutter, iris and/or white balance. Gain, shutter and iris each switch that setting to manual. Units: gain in tenths of a dB on a Canon (65 = 6.5 dB) or a plain level on a VISCA camera (get_status gives gain_unit), shutter as 1/x (60 = 1/60), iris as f-number times 100 (450 = f/4.5). On a VISCA camera, setting any of the three puts all three in manual, holding the other two where they were. auto: true hands gain, shutter and iris back to the camera (VISCA cameras only for now). White balance: auto, daylight, tungsten, or a color temperature in kelvin (4300); higher kelvin looks warmer. Values snap to the nearest the camera accepts; get_status lists them.",
              ["camera": camera, "gain": int("Tenths of a dB."), "shutter": int("Shutter speed denominator."), "iris": int("f-number times 100."),
@@ -353,6 +355,25 @@ enum ControlTools {
             if a["all"] as? Bool == true { AutoTracker.shared.stopAll(); done(ok("Stopped tracking on every camera")); return }
             let c = try cam(a, changing: false)
             AutoTracker.shared.stop(c.id); done(ok("\(c.name) stopped tracking"))
+        case "visca_raw":
+            let hex = ((a["hex"] as? String) ?? "").replacingOccurrences(of: " ", with: "")
+            guard hex.count >= 4, hex.count % 2 == 0 else { throw fail("hex is VISCA bytes in hex, such as 81 09 04 4B FF.") }
+            var bytes: [UInt8] = []
+            var i = hex.startIndex
+            while i < hex.endIndex {
+                let j = hex.index(i, offsetBy: 2)
+                guard let b = UInt8(hex[i..<j], radix: 16) else { throw fail("\(hex[i..<j]) isn't a hex byte.") }
+                bytes.append(b); i = j
+            }
+            guard bytes.last == 0xFF else { throw fail("A VISCA message ends in FF.") }
+            let inquiry = bytes.count > 1 && bytes[1] == 0x09
+            let c = try cam(a, changing: !inquiry)
+            guard c.proto != .canonXC else { throw fail("\(c.name) is a Canon camera, not VISCA.") }
+            let ms = max(100, min(3000, (a["wait_ms"] as? Int) ?? 500))
+            ptz.rawVISCA(camera: c.id, bytes: bytes, inquiry: inquiry, wait: Double(ms) / 1000) { heard in
+                done(ok("Sent \(bytes.map { String(format: "%02X", $0) }.joined(separator: " ")) to \(c.name)",
+                        ["heard": heard.map { $0.map { String(format: "%02X", $0) }.joined(separator: " ") }]))
+            }
         case "camera_home":
             let c = try cam(a, changing: true); ptz.home(camera: c.id); done(ok("\(c.name) going home"))
         case "set_exposure":
