@@ -91,12 +91,62 @@ struct FramingRule: Codable, Hashable {
 /// runs, in seconds (0.45); walkThreshold: how fast (frames a second) counts as walking (0.12);
 /// zoomThreshold: how wrong the size must look before zooming, as a log ratio (0.3, about a third);
 /// zoomWait: seconds it must stay wrong first (1.5).
+/// Tilt has its own settings, because people barely move up and down and the up-and-down
+/// error is mostly head movement and detection jitter: tiltCorrection: pull toward the eye line
+/// (0.6); tiltPredict: how much of the camera's own move that the delayed picture can't show yet
+/// is allowed for (1 = all, 0 = none); tiltSettle: where tilt stops, as a share of deadY (0.6);
+/// tiltMotion: how much measured up-and-down "walking" speed is fed to the tilt (0 = none, 1 = as
+/// pan does); tiltMinGain: the lowest the learned tilt response may go (0.6).
+/// deadZone: how much someone can move before the camera follows, as a multiple of each shot
+/// size's deadX and deadY (1; 2 lets them move twice as far, 0.5 to 3).
 struct TrackTuning: Codable, Hashable {
     var correction: Double?
     var latency: Double?
     var walkThreshold: Double?
     var zoomThreshold: Double?
     var zoomWait: Double?
+    var tiltCorrection: Double?
+    var tiltPredict: Double?
+    var tiltSettle: Double?
+    var tiltMotion: Double?
+    var tiltMinGain: Double?
+    var deadZone: Double?
+}
+
+/// One person auto switch can cut to: the camera that follows them and the WING channel of
+/// their mic. `name` (optional) is their name from the stage scan, so arming auto switch can
+/// start that camera following them.
+struct AutoSwitchSpeaker: Codable, Hashable {
+    var name: String?
+    var camera: String?
+    var channel: Int?
+}
+
+/// Auto switch: when someone's mic is clearly in use, cut (or fade) to the camera following
+/// them. Every field is optional:
+///
+///     "autoSwitch": { "wingHost": "192.168.20.40",
+///                     "speakers": [ { "name": "Rob", "camera": "Cam 1", "channel": 3 },
+///                                   { "name": "Host", "camera": "Cam 2", "channel": 5 } ],
+///                     "talkLevel": -40, "talkTime": 0.8, "handTalkTime": 0.3,
+///                     "minHold": 3, "quietTime": 1.5, "fade": false }
+///
+/// talkLevel: the WING channel's input level (dBFS) that counts as talking (-40). talkTime:
+/// seconds of talking before it switches (0.8); handTalkTime: the same when their tracking camera
+/// sees a hand held up by the mouth (0.3). minHold: seconds each shot stays up at least (3).
+/// quietTime: the person on Live must have been quiet this long before it switches away (1.5).
+/// fade: fade instead of cut.
+struct AutoSwitchConfig: Codable, Hashable {
+    /// The church's WING, used when wingHost isn't set.
+    static let defaultWingHost = "192.168.0.100"
+    var wingHost: String?
+    var speakers: [AutoSwitchSpeaker]?
+    var talkLevel: Double?
+    var talkTime: Double?
+    var handTalkTime: Double?
+    var minHold: Double?
+    var quietTime: Double?
+    var fade: Bool?
 }
 
 /// One change a routing button makes: send this source to this aux (counted from 1).
@@ -163,10 +213,11 @@ struct CueConfig: Codable, Equatable {
     /// Changes to the follow-shot framing, by size: "shoulders", "waist", "full".
     var framing: [String: FramingRule] = [:]
     var trackTuning = TrackTuning()
+    var autoSwitch = AutoSwitchConfig()
 
     init() {}
 
-    private enum Keys: String, CodingKey { case atemHost, me, sources, cameras, keys, trackSpeed, ptzSpeed, trackTilt, trackZoom, mixNames, pictures, screens, routes, framing, trackTuning }
+    private enum Keys: String, CodingKey { case atemHost, me, sources, cameras, keys, trackSpeed, ptzSpeed, trackTilt, trackZoom, mixNames, pictures, screens, routes, framing, trackTuning, autoSwitch }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -175,7 +226,7 @@ struct CueConfig: Codable, Equatable {
         sources = try c.decodeIfPresent([VolunteerSource].self, forKey: .sources) ?? []
         cameras = try c.decodeIfPresent([PTZCamera].self, forKey: .cameras) ?? []
         keys = try c.decodeIfPresent([KeyButton].self, forKey: .keys) ?? []
-        trackSpeed = min(4, max(0.5, try c.decodeIfPresent(Double.self, forKey: .trackSpeed) ?? 1))
+        trackSpeed = min(4, max(0.1, try c.decodeIfPresent(Double.self, forKey: .trackSpeed) ?? 1))
         ptzSpeed = min(2, max(0.25, try c.decodeIfPresent(Double.self, forKey: .ptzSpeed) ?? 1))
         trackTilt = try c.decodeIfPresent(Bool.self, forKey: .trackTilt) ?? true
         trackZoom = try c.decodeIfPresent(Bool.self, forKey: .trackZoom) ?? true
@@ -185,6 +236,7 @@ struct CueConfig: Codable, Equatable {
         routes = try c.decodeIfPresent([RouteButton].self, forKey: .routes) ?? []
         framing = try c.decodeIfPresent([String: FramingRule].self, forKey: .framing) ?? [:]
         trackTuning = try c.decodeIfPresent(TrackTuning.self, forKey: .trackTuning) ?? TrackTuning()
+        autoSwitch = (try? c.decodeIfPresent(AutoSwitchConfig.self, forKey: .autoSwitch)) ?? AutoSwitchConfig()
     }
 }
 

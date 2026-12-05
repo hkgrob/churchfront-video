@@ -41,7 +41,7 @@ enum ControlTools {
         // Status and setup
         tool("get_status", "Everything Churchfront Video knows right now: switcher connection, what's Live and Next on each M/E, keys, DSKs, aux, macros, recording and streaming, every source, the volunteer source row and key buttons, and each camera's connection, control, exposure, saved shots and on-camera presets."),
         tool("get_config", "The setup as saved in Churchfront Video's config file (JSON): switcher address, volunteer M/E, source row, key buttons, cameras and their saved shots."),
-        tool("update_config", "Change the setup. Give any of the top-level fields (atemHost, me, sources, keys, cameras, trackSpeed 0.5 to 4, ptzSpeed 0.25 to 2 (manual camera control speed), trackTilt, trackZoom). Sources and keys take an optional ndi: an NDI source name from list_ndi_sources. pictures ({input number: NDI source name}, a live picture for a switcher input that is not in sources, such as a stage display). Routing: mixNames (what each M/E is for, from M/E 1), screens ([{name, aux: [numbers from 1], note, volunteer, pinned (a small preview in the top bar)}]), routes (volunteer routing buttons: [{label, set: [{aux, source}]}], source as an input number; M/E 1 program is 10010, M/E 2 program 10020); each one given replaces that whole field. Read get_config first and send back the edited field.",
+        tool("update_config", "Change the setup. Give any of the top-level fields (atemHost, me, sources, keys, cameras, trackSpeed 0.1 to 4, ptzSpeed 0.25 to 2 (manual camera control speed), trackTilt, trackZoom, autoSwitch: {wingHost, speakers: [{name, camera (camera name), channel (WING channel 1 to 40)}], talkLevel dBFS (-40), talkTime s (0.8), handTalkTime s (0.3), minHold s (3), quietTime s (1.5), fade}). Sources and keys take an optional ndi: an NDI source name from list_ndi_sources. pictures ({input number: NDI source name}, a live picture for a switcher input that is not in sources, such as a stage display). Routing: mixNames (what each M/E is for, from M/E 1), screens ([{name, aux: [numbers from 1], note, volunteer, pinned (a small preview in the top bar)}]), routes (volunteer routing buttons: [{label, set: [{aux, source}]}], source as an input number; M/E 1 program is 10010, M/E 2 program 10020); each one given replaces that whole field. Read get_config first and send back the edited field.",
              ["config": ["type": "object", "description": "Fields to replace, in the config file's format."]], required: ["config"]),
         tool("show_window", "Show a view of Churchfront Video's window on screen: operator (the booth screen, also called main), or a page of the Engineer view: scan (stage scan), routing, switcher (the full switcher), setup or status.", ["window": choice("Which view or page.", ["operator", "main", "scan", "routing", "switcher", "setup", "status"])], required: ["window"]),
 
@@ -85,9 +85,10 @@ enum ControlTools {
         tool("set_framing", "Change how a follow shot is framed, live, while Churchfront Video runs: takes effect on tracking cameras within a frame. All measured as a share of the frame. eye_line: where the eyes sit, down from the top (less = less headroom). size: eyes-to-shoulders drop against frame height (bigger = tighter). lead_room: offset toward where they face or walk. dead_x / dead_y: how far they can drift before the camera moves. reset: true returns this size to the standard.",
              ["shot": choice("Shot size.", ["shoulders", "waist", "full"]), "eye_line": num("0.1 to 0.5."), "size": num("Shoulders about 0.36, waist 0.21, full 0.095."),
               "lead_room": num("0 to 0.2."), "dead_x": num("0.02 to 0.2."), "dead_y": num("0.02 to 0.2."), "reset": bool("Back to the standard.")], required: ["shot"]),
-        tool("set_tracking_tuning", "Change how auto tracking responds, live. correction: pull toward the mark (default 1.2; higher reacts harder, too high wobbles). latency: seconds the preview runs behind (0.45). walk_threshold: speed in frames a second that counts as walking (0.12; higher ignores more small moves). zoom_threshold: how wrong the shot size must look before zooming (0.3, about a third). zoom_wait: seconds it must stay wrong first (1.5). speed: overall follow speed 0.5 to 4. reset: true returns all to defaults.",
+        tool("set_tracking_tuning", "Change how auto tracking responds, live. correction: pull toward the mark (default 1.2; higher reacts harder, too high wobbles). latency: seconds the preview runs behind (0.45). walk_threshold: speed in frames a second that counts as walking (0.12; higher ignores more small moves). zoom_threshold: how wrong the shot size must look before zooming (0.3, about a third). zoom_wait: seconds it must stay wrong first (1.5). speed: overall follow speed 0.1 to 4. Tilt only: tilt_correction: pull toward the eye line (0.6; lower if it bounces up and down). tilt_predict: allowance for the camera's move the delayed picture can't show yet (1). tilt_settle: where tilt stops, as a share of dead_y (0.6). tilt_motion: up-and-down walking speed fed to tilt (0 off, 1 full). tilt_min_gain: floor on the learned tilt response (0.6). dead_zone: how far people can move before the camera follows, as a multiple of each shot's dead_x and dead_y (1; higher is less sensitive). reset: true returns all to defaults.",
              ["correction": num("0.4 to 2.5."), "latency": num("0.2 to 0.8."), "walk_threshold": num("0.05 to 0.4."), "zoom_threshold": num("0.1 to 0.8."),
-              "zoom_wait": num("0.5 to 5."), "speed": num("0.5 to 4."), "reset": bool("Back to defaults.")]),
+              "zoom_wait": num("0.5 to 5."), "speed": num("0.1 to 4."), "tilt_correction": num("0.2 to 2.5."), "tilt_predict": num("0 to 1.5."),
+              "tilt_settle": num("0.2 to 0.9."), "tilt_motion": num("0 to 1."), "tilt_min_gain": num("0.05 to 1.5."), "dead_zone": num("0.5 to 3."), "reset": bool("Back to defaults.")]),
         tool("set_tracking_shot", "Reframe a tracking camera as a different follow shot: shoulders up, waist up or full length.",
              ["camera": camera, "shot": choice("Follow shot size.", ["shoulders", "waist", "full"]), "allow_live": allowLive], required: ["shot"]),
         tool("stop_tracking", "Stop auto tracking on a camera, or on every camera with all: true.", ["camera": camera, "all": bool("Stop every camera.")]),
@@ -158,7 +159,7 @@ enum ControlTools {
         case "update_config":
             guard let patch = a["config"] as? [String: Any] else { throw fail("Give config as an object.") }
             var obj = try configObject()
-            for (k, v) in patch where ["atemHost", "me", "sources", "keys", "cameras", "trackSpeed", "ptzSpeed", "framing", "trackTuning", "trackTilt", "trackZoom", "mixNames", "pictures", "screens", "routes"].contains(k) { obj[k] = v }
+            for (k, v) in patch where ["atemHost", "me", "sources", "keys", "cameras", "trackSpeed", "ptzSpeed", "framing", "trackTuning", "trackTilt", "trackZoom", "mixNames", "pictures", "screens", "routes", "autoSwitch"].contains(k) { obj[k] = v }
             let data = try JSONSerialization.data(withJSONObject: obj)
             let c: CueConfig
             do { c = try JSONDecoder().decode(CueConfig.self, from: data) } catch { throw fail("That config doesn't fit the format: \(error)") }
@@ -343,7 +344,13 @@ enum ControlTools {
                 if let v = clamp(a["walk_threshold"], 0.05, 0.4) { c.trackTuning.walkThreshold = v }
                 if let v = clamp(a["zoom_threshold"], 0.1, 0.8) { c.trackTuning.zoomThreshold = v }
                 if let v = clamp(a["zoom_wait"], 0.5, 5) { c.trackTuning.zoomWait = v }
-                if let v = clamp(a["speed"], 0.5, 4) { c.trackSpeed = v }
+                if let v = clamp(a["speed"], 0.1, 4) { c.trackSpeed = v }
+                if let v = clamp(a["tilt_correction"], 0.2, 2.5) { c.trackTuning.tiltCorrection = v }
+                if let v = clamp(a["tilt_predict"], 0, 1.5) { c.trackTuning.tiltPredict = v }
+                if let v = clamp(a["tilt_settle"], 0.2, 0.9) { c.trackTuning.tiltSettle = v }
+                if let v = clamp(a["tilt_motion"], 0, 1) { c.trackTuning.tiltMotion = v }
+                if let v = clamp(a["tilt_min_gain"], 0.05, 1.5) { c.trackTuning.tiltMinGain = v }
+                if let v = clamp(a["dead_zone"], 0.5, 3) { c.trackTuning.deadZone = v }
             }
             done(ok("Tracking tuning updated", framingReport()))
         case "set_tracking_shot":
@@ -662,7 +669,9 @@ enum ControlTools {
         return ["framing": shots, "tracking": [
             "speed": store.config.trackSpeed, "tilt": store.config.trackTilt, "zoom_to_hold_size": store.config.trackZoom,
             "correction": t.correction ?? 1.2, "latency": t.latency ?? 0.45, "walk_threshold": t.walkThreshold ?? 0.12,
-            "zoom_threshold": t.zoomThreshold ?? 0.3, "zoom_wait": t.zoomWait ?? 1.5] as [String: Any]]
+            "zoom_threshold": t.zoomThreshold ?? 0.3, "zoom_wait": t.zoomWait ?? 1.5,
+            "tilt_correction": t.tiltCorrection ?? 0.6, "tilt_predict": t.tiltPredict ?? 1, "tilt_settle": t.tiltSettle ?? 0.6,
+            "tilt_motion": t.tiltMotion ?? 0, "tilt_min_gain": t.tiltMinGain ?? 0.6, "dead_zone": t.deadZone ?? 1] as [String: Any]]
     }
 
     static func routing() -> [String: Any] {

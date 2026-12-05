@@ -241,4 +241,15 @@ final class EdgeAlarmTests: XCTestCase {
         XCTAssertEqual(AutoTracker.cameraSpeed(raw: 0.4, correcting: true), 0)
         XCTAssertEqual(AutoTracker.cameraSpeed(raw: 1234, correcting: false), 1230)
     }
+    /// The tilt allows for the move the delayed picture can't show yet: 2 degrees a second up for
+    /// the whole window is 0.9 degrees with a 0.45 s picture; a tilt that ended long ago is fully
+    /// seen already and counts for nothing.
+    func testTiltNotYetSeen() {
+        let now = Date()
+        let moving = [(at: now.addingTimeInterval(-2), pan: 0.0, tilt: 200.0)]
+        XCTAssertEqual(AutoTracker.tiltNotYetSeen(moving, now: now, latency: 0.45, gain: 1), 0.9, accuracy: 1e-6)
+        XCTAssertEqual(AutoTracker.tiltNotYetSeen(moving, now: now, latency: 0.45, gain: 0.5), 0.45, accuracy: 1e-6)
+        let stopped = moving + [(at: now.addingTimeInterval(-1), pan: 0.0, tilt: 0.0)]
+        XCTAssertEqual(AutoTracker.tiltNotYetSeen(stopped, now: now, latency: 0.45, gain: 1), 0, accuracy: 1e-9)
+    }
 }

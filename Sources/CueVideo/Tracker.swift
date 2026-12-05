@@ -38,9 +38,9 @@ enum ShotSize: String, CaseIterable, Identifiable {
     /// while CueVideo runs (Setup, the config file, or Claude's set_framing).
     var standard: FramingRule {
         switch self {
-        case .shoulders: return FramingRule(eyeLine: 0.29, scale: 0.36, leadRoom: 0.09, deadX: 0.08, deadY: 0.05)
-        case .waist: return FramingRule(eyeLine: 0.29, scale: 0.21, leadRoom: 0.11, deadX: 0.07, deadY: 0.05)
-        case .full: return FramingRule(eyeLine: 0.12, scale: 0.097, leadRoom: 0.13, deadX: 0.06, deadY: 0.04)
+        case .shoulders: return FramingRule(eyeLine: 0.29, scale: 0.36, leadRoom: 0.09, deadX: 0.08, deadY: 0.06)
+        case .waist: return FramingRule(eyeLine: 0.29, scale: 0.21, leadRoom: 0.11, deadX: 0.07, deadY: 0.06)
+        case .full: return FramingRule(eyeLine: 0.12, scale: 0.097, leadRoom: 0.13, deadX: 0.06, deadY: 0.05)
         }
     }
     /// The rule in use now: the standard with any changes from the setup file.
@@ -89,6 +89,8 @@ struct TrackedPerson {
     var appearance: Appearance?
     /// Found by outline alone, with no landmarks: the eye point is a guess from the outline.
     var outline = false
+    /// A hand held up by the mouth, as when holding a mic to speak (see micHeld).
+    var micUp = false
 
     var size: ShotSize? { ShotSize.classify(scale: scale, anklesInShot: anklesInShot, hipsInShot: hipsInShot) }
 }
@@ -128,6 +130,9 @@ final class AutoTracker: ObservableObject {
         var lastFrame = Date()
         var manualZoomAt: Date?
         var panning = false, tilting = false, zooming = false
+        /// Which way the eyes were off the line when the tilt started (1 above, -1 below):
+        /// once they've crossed it the tilt stops, rather than chasing back and forth.
+        var tiltDir = 0
         /// Pan and tilt last sent, in the camera's units (hundredths of a degree a second).
         var sentPan = 0.0, sentTilt = 0.0, sentZoom = 0.0
 
@@ -183,6 +188,9 @@ final class AutoTracker: ObservableObject {
     private var pictures: [UUID: CameraPicture] = [:]
     private var busy: Set<UUID> = []
     private var waiters: [UUID: [(String?) -> Void]] = [:]
+    /// The follow shot last picked for each camera (Close, Waist or Full), kept while the app
+    /// runs: clicking someone new, or turning Track off and on, frames them the same way.
+    private var chosenSize: [UUID: ShotSize] = [:]
     private var timer: Timer?
     // Concurrent, so cameras tracking at once each get their own frames looked at; `busy` keeps
     // one frame per camera in flight.
@@ -225,7 +233,8 @@ final class AutoTracker: ObservableObject {
             s.anchors = s.gallery.count
         }
         s.pick = point
-        s.asked = size
+        if let size { chosenSize[camera.id] = size }
+        s.asked = size ?? chosenSize[camera.id]
         if let a = s.asked { s.size = a }
         sessions[camera.id] = s
         cameras[camera.id] = camera
@@ -240,6 +249,7 @@ final class AutoTracker: ObservableObject {
 
     /// Reframe a tracking camera as a different shot size.
     func setSize(_ id: UUID, _ size: ShotSize) {
+        chosenSize[id] = size
         guard var s = sessions[id] else { return }
         s.asked = size
         s.size = size
@@ -357,6 +367,7 @@ final class AutoTracker: ObservableObject {
             }
             // Frame x is in widths; a 16:9 width is 16/9 heights.
             if let l = ls, let r = rs, let sc = scale, sc > 0.005 { p.shoulderSpan = Double(abs(l.x - r.x)) * 16 / 9 / sc }
+            p.micUp = Self.micHeld(eye: eye, wrists: [at(.leftWrist), at(.rightWrist)].compactMap { $0 }, scale: scale)
             found.append(p)
         }
         // People too small or turned away for landmarks still show as a body: follow them by
@@ -488,11 +499,16 @@ final class AutoTracker: ObservableObject {
         let size = s.size
         if s.asked == nil, now < s.holdLearnUntil, let sc = s.scale { s.holdScale = sc }
 
-        let ey = size.eyeLine - eye.y          // eyes above the line: tilt up
+        let eySeen = size.eyeLine - eye.y      // eyes above the line: tilt up
         let k = config.trackSpeed
         let fovX = s.fov, fovY = s.fov * 9 / 16
         let tune = config.trackTuning
         let latency = tune.latency ?? 0.45     // the preview picture (and Vision) run about this far behind
+        // The picture is `latency` old, so the camera has already tilted some way that it doesn't
+        // show yet. Without allowing for that, the tilt kept going after the eyes had reached the
+        // line, overshot, came back and overshot again: the up-and-down bounce. The error used is
+        // the one the picture will show once it catches up.
+        let ey = eySeen - (tune.tiltPredict ?? 1) * Self.tiltNotYetSeen(s.sentLog, now: now, latency: latency, gain: s.gainTilt) / fovY
 
         // How fast they're really moving: their motion in the picture plus the camera's own
         // motion at the time that picture was taken. In frames a second, right and up.
@@ -549,8 +565,12 @@ final class AutoTracker: ObservableObject {
         }
         let walkMin = tune.walkThreshold ?? 0.12
         let walkVX = walking(s.moveX, &s.walkW, &s.walkSpeed, walkMin, toward: bodyDir)
-        let walkVY = walking(s.moveY, &s.walkWY, &s.walkSpeedY, walkMin * 1.25, toward: 0)
-        let walkingX = abs(s.walkW) > 0.3, walkingY = abs(s.walkWY) > 0.3
+        // Up and down, the "walking" speed is mostly the camera's own tilt read back a little out
+        // of step with the picture, and head bob; fed back, it kept the tilt going past the line.
+        // Off by default (tiltMotion 0); someone climbing steps is still caught by the eye line.
+        let tiltMotion = max(0, min(1, tune.tiltMotion ?? 0))
+        let walkVY = walking(s.moveY, &s.walkWY, &s.walkSpeedY, walkMin * 1.25, toward: 0) * tiltMotion
+        let walkingX = abs(s.walkW) > 0.3, walkingY = tiltMotion > 0 && abs(s.walkWY) > 0.3
         let relX = s.imgVX, relY = -s.imgVY
 
         // Lead room: only when they're really walking does the full lead go ahead of them.
@@ -569,11 +589,16 @@ final class AutoTracker: ObservableObject {
         let urgency = Self.edgeUrgency(core: box, eyeX: eye.x, right: ex > 0)
 
         // Move while they're off the mark or walking; settle once they stand still on it.
-        if abs(ex) > size.deadX || walkingX || urgency > 0 { s.panning = true }
-        else if abs(ex) < size.deadX * 0.5 && !walkingX { s.panning = false }
+        // Less sensitive: the dead zone for every shot size, made wider (Settings, "Ignore small moves").
+        let zone = max(0.5, min(3, tune.deadZone ?? 1))
+        let deadX = size.deadX * zone, deadY = size.deadY * zone
+        if abs(ex) > deadX || walkingX || urgency > 0 { s.panning = true }
+        else if abs(ex) < deadX * 0.5 && !walkingX { s.panning = false }
         let tiltOn = config.trackTilt
-        if tiltOn, abs(ey) > size.deadY || walkingY { s.tilting = true }
-        else if !tiltOn || (abs(ey) < size.deadY * 0.5 && !walkingY) { s.tilting = false }
+        let settle = max(0.2, min(0.9, tune.tiltSettle ?? 0.6))
+        if !tiltOn { s.tilting = false }
+        else if !s.tilting, abs(ey) > deadY || walkingY { s.tilting = true; s.tiltDir = ey > 0 ? 1 : -1 }
+        else if s.tilting, !walkingY, abs(ey) < deadY * settle || ey * Double(s.tiltDir) < 0 { s.tilting = false }
         _ = (relX, relY)
 
         // The camera speed to ask for, in frames a second: their own speed, plus a gentle pull
@@ -581,14 +606,15 @@ final class AutoTracker: ObservableObject {
         // turns faster or slower than expected and a picture delay of 0.3 to 0.65 s: it keeps
         // up with walking and settles without hunting. Every change of speed, starting, stopping
         // or catching up, is eased (see easeRate), so the camera glides instead of lurching.
-        func rate(_ e: Double, _ move: Double, _ on: Bool, _ prev: Double) -> Double {
-            let kp = min(2.5, min(1.6, (tune.correction ?? 1.2) * k) * (1 + 1.5 * urgency))
+        func rate(_ e: Double, _ move: Double, _ on: Bool, _ prev: Double, pull: Double) -> Double {
+            let kp = min(2.5, min(1.6, pull * k) * (1 + 1.5 * urgency))
             let want = on ? move + kp * e : 0
             return Self.easeRate(from: prev, to: want, dt: dtFrame, urgent: urgency > 0.3, speed: k)
         }
         let camNowX = s.sentPan / 100 * s.gainPan / fovX, camNowY = s.sentTilt / 100 * s.gainTilt / fovY
-        let rx = rate(ex, walkVX, s.panning, camNowX)
-        let ry = rate(ey, walkVY, s.tilting, camNowY)
+        let rx = rate(ex, walkVX, s.panning, camNowX, pull: tune.correction ?? 1.2)
+        // Tilt pulls more gently: with the picture this far behind, 1.2 made it swing past.
+        let ry = rate(ey, walkVY, s.tilting, camNowY, pull: tune.tiltCorrection ?? 0.6)
         let camX = camRX
         // Back into the camera's units: degrees a second (× 100), allowing for how it really turns.
         func units(_ r: Double, _ fov: Double, _ g: Double, _ correcting: Bool) -> Double {
@@ -599,7 +625,8 @@ final class AutoTracker: ObservableObject {
         TrackLog.shared.write(String(format: "%.3f,%@,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.3f,%.2f,%.2f,%.0f,%.0f,%.2f,%d,%.3f,%.3f,%d,%.2f,%.2f",
             now.timeIntervalSince1970, cameras[s.camera]?.name ?? "?", eye.x, ex, ey, s.imgVX, s.moveX, camX, rx,
             s.fov, s.gainPan, pan, tilt, urgency, s.panning ? 1 : 0, box.minX, box.maxX,
-            bodyDir, person.shoulderSpan.flatMap { sp in s.squareSpan.map { sp / max($0, 0.001) } } ?? -1, s.walkW))
+            bodyDir, person.shoulderSpan.flatMap { sp in s.squareSpan.map { sp / max($0, 0.001) } } ?? -1, s.walkW)
+            + String(format: ",%d,%.3f,%.2f", s.tilting ? 1 : 0, eySeen, s.gainTilt))
 
         // Hold the shot size as they come nearer or move away, calmly: only when the size has
         // been clearly wrong (over about a third) for 1.5 s, slowly, with a rest of 2 s after
@@ -631,6 +658,33 @@ final class AutoTracker: ObservableObject {
             s.zooming = false; s.zoomEnded = now
         }
         send(&s, pan, tilt, zoom)
+    }
+
+    /// A hand held up by the mouth, as when holding a mic to speak: a wrist close beside the
+    /// face, from the eyes down to a little below the shoulder line. In units of the eyes-to-
+    /// shoulders drop: an arm hanging puts the wrist about 3.7 down (hip height), a hand on the
+    /// chest about 2; a mic held to the mouth puts it about 0.6 to 1.2 down and under 1 across.
+    static func micHeld(eye: CGPoint, wrists: [CGPoint], scale: Double?) -> Bool {
+        guard let sc = scale, sc > 0.005 else { return false }
+        return wrists.contains { w in
+            let down = Double(w.y - eye.y) / sc
+            let across = abs(Double(w.x - eye.x)) * 16 / 9 / sc   // frame x is in widths; a 16:9 width is 16/9 heights
+            return down > 0.1 && down < 1.4 && across < 1.0
+        }
+    }
+
+    /// Degrees the camera has tilted (up positive) that a picture `latency` old can't show yet:
+    /// the tilt speeds sent over that time (the camera reacts about 0.15 s late), allowing for
+    /// how it really turns.
+    static func tiltNotYetSeen(_ log: [(at: Date, pan: Double, tilt: Double)], now: Date, latency: Double, gain: Double) -> Double {
+        let from = now.addingTimeInterval(-latency - 0.15), to = now.addingTimeInterval(-0.15)
+        var total = 0.0
+        for (i, e) in log.enumerated() {
+            let start = max(from, e.at)
+            let end = min(to, i + 1 < log.count ? log[i + 1].at : to)
+            if end > start { total += e.tilt / 100 * end.timeIntervalSince(start) }
+        }
+        return total * gain
     }
 
     /// Where the lead room puts the mark, off the middle (negative: left of it, leaving room on
@@ -762,6 +816,10 @@ final class AutoTracker: ObservableObject {
                         }
                         learn(&s.gainPan, pan - last.pan, asked { p, _ in p })
                         learn(&s.gainTilt, tilt - last.tilt, asked { _, t in t })
+                        // Tilt moves are short, mostly the camera speeding up, so they read as a
+                        // slow camera; a low learned gain then scaled every tilt command up and
+                        // set it overshooting. Keep it from dropping too far.
+                        s.gainTilt = max(max(0.05, min(1.5, self.config.trackTuning.tiltMinGain ?? 0.6)), s.gainTilt)
                     }
                 }
                 s.lastPos = (pan, tilt, now)
@@ -801,7 +859,7 @@ final class TrackLog {
     func write(_ line: String) {
         if handle == nil || lines > 20000 {
             try? handle?.close()
-            let head = "time,camera,eye_x,err_x,err_y,picture_vx,person_vx,camera_vx_then,want_vx,fov_deg,pan_gain,pan_sent,tilt_sent,edge_urgency,panning,box_min_x,box_max_x,body_turn,shoulder_share,walk_sure\n"
+            let head = "time,camera,eye_x,err_x,err_y,picture_vx,person_vx,camera_vx_then,want_vx,fov_deg,pan_gain,pan_sent,tilt_sent,edge_urgency,panning,box_min_x,box_max_x,body_turn,shoulder_share,walk_sure,tilting,err_y_seen,tilt_gain\n"
             FileManager.default.createFile(atPath: url.path, contents: Data(head.utf8))
             handle = try? FileHandle(forWritingTo: url)
             handle?.seekToEndOfFile()

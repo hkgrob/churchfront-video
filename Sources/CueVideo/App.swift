@@ -103,6 +103,20 @@ final class Booth: ObservableObject {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
+    /// Keeps the display awake (no dimming, sleep or screen saver) while Churchfront Video is
+    /// the app in front, so the operator's screen never goes dark mid-service. Let go as soon
+    /// as another app comes forward, so the Mac sleeps as usual otherwise.
+    private var awake: NSObjectProtocol?
+
+    private func stayAwake(_ on: Bool) {
+        if on, awake == nil {
+            awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated],
+                                                          reason: "Churchfront Video is in front: keep the operator's screen on")
+        } else if !on, let a = awake {
+            ProcessInfo.processInfo.endActivity(a)
+            awake = nil
+        }
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.appearance = NSAppearance(named: .darkAqua)
@@ -118,7 +132,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         // An arrow key held while another app or window comes forward never sends its release.
         let center = NotificationCenter.default
-        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { _ in booth.releaseArrows() }
+        center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            booth.releaseArrows()
+            self?.stayAwake(false)
+        }
+        center.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.stayAwake(true) }
+        if NSApp.isActive { stayAwake(true) }
         center.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { n in
             if (n.object as? NSWindow)?.title == Booth.mainWindowTitle { booth.releaseArrows() }
         }
@@ -136,6 +155,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         booth.store.attach(booth)
         AutoTracker.shared.attach()
+        AutoSwitch.shared.attach()
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
         if !booth.store.readOnly { ControlServer.shared.start() }

@@ -632,6 +632,7 @@ struct TakePanel: View {
     @EnvironmentObject var booth: Booth
     @EnvironmentObject var atem: ATEMClient
     @EnvironmentObject var store: ConfigStore
+    @ObservedObject var auto = AutoSwitch.shared
 
     var body: some View {
         let me = booth.me
@@ -682,6 +683,12 @@ struct TakePanel: View {
                 PanelButton(title: "BLACK", subtitle: black ? "IN BLACK" : (ftb ? "FADING" : "OFF"), lit: black || ftb ? T.program : nil,
                             width: 121, height: 48, titleSize: 14, blink: black) { atem.fadeToBlack(me: me) }
                     .help(black ? "Fade back up from black" : "Fade everything to black")
+                // Cuts to whoever starts talking (Setup, Tracking). Any switch by hand turns it off.
+                if (store.config.autoSwitch.speakers ?? []).count >= 2 {
+                    PanelButton(title: "AUTO SWITCH", subtitle: auto.armed ? "ON" : "OFF", lit: auto.armed ? T.accent : nil,
+                                width: 121, height: 48, titleSize: 13) { auto.toggle() }
+                        .help(auto.armed ? "Auto switch is on: \(auto.status). Press to turn it off." : "Cut to whoever starts talking. \(auto.status)")
+                }
                 ForEach(store.config.keys) { k in
                     let on = k.isOn(s)
                     PanelButton(title: k.label.uppercased(), subtitle: on ? "ON AIR" : "OFF", lit: on ? T.program : nil,
@@ -772,19 +779,30 @@ struct TrackSpeedStepper: View {
         HStack(spacing: 4) {
             Text("Speed").font(.sans(11, onVideo ? .semibold : .regular)).foregroundStyle(onVideo ? .white : T.inkMuted)
             if !onVideo { Spacer(minLength: 0) }
-            button("minus", -0.25, off: speed <= 0.5)
+            button("minus", -1, off: speed <= 0.1)
             Text(String(format: "%.2g×", speed)).font(.system(size: 11, design: .monospaced))
                 .foregroundStyle(onVideo ? .white : T.ink).frame(width: onVideo ? 36 : 26)
-            button("plus", 0.25, off: speed >= 4)
+            button("plus", 1, off: speed >= 4)
         }
         .padding(.horizontal, onVideo ? 8 : 0).frame(height: onVideo ? 28 : nil)
         .background { if onVideo { Capsule().fill(Color.black.opacity(0.6)) } }
         .help("How quickly tracking cameras follow. Raise it if the camera falls behind, lower it if it overshoots.")
     }
 
+    /// The next follow speed up or down: steps of 0.1 from 0.1 to 0.5 (for slow, calm
+    /// following), then steps of 0.25 up to 4.
+    static func step(_ v: Double, up: Bool) -> Double {
+        if up {
+            if v < 0.5 - 1e-6 { return min(0.5, ((v + 0.1) * 10).rounded() / 10) }
+            return min(4, ((v + 0.25) * 4).rounded() / 4)
+        }
+        if v <= 0.5 + 1e-6 { return max(0.1, ((v - 0.1) * 10).rounded() / 10) }
+        return max(0.5, ((v - 0.25) * 4).rounded() / 4)
+    }
+
     func button(_ icon: String, _ step: Double, off: Bool) -> some View {
         Button {
-            store.update { $0.trackSpeed = min(4, max(0.5, (($0.trackSpeed + step) * 4).rounded() / 4)) }
+            store.update { $0.trackSpeed = Self.step($0.trackSpeed, up: step > 0) }
         } label: {
             Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(onVideo ? .white : T.ink)
                 .frame(width: onVideo ? 24 : 22, height: 20)

@@ -84,7 +84,9 @@ struct SetupTab: View {
             case .sources: sources
             case .keys: keyButtons
             case .cameras: cameras
-            case .tracking: tracking
+            case .tracking:
+                tracking
+                AutoSwitchSetup()
             case .assistant: AssistantSetup()
             case .file: configFile
             }
@@ -275,10 +277,18 @@ struct SetupTab: View {
         Card(title: "Auto tracking") {
             labeled("Follow speed") {
                 Slider(value: Binding(get: { store.config.trackSpeed }, set: { v in store.update { $0.trackSpeed = (v * 10).rounded() / 10 } }),
-                       in: 0.5...4).frame(width: 240)
+                       in: 0.1...4).frame(width: 240)
                 Text(String(format: "%.1f×", store.config.trackSpeed)).font(.system(size: 12, design: .monospaced)).foregroundStyle(T.inkMuted)
                     .frame(width: 40, alignment: .leading)
                 Text("Lower if the camera overshoots, higher if it falls behind.").font(.sans(12)).foregroundStyle(T.inkSubtle)
+            }
+            labeled("Ignore small moves") {
+                Slider(value: Binding(get: { store.config.trackTuning.deadZone ?? 1 },
+                                      set: { v in store.update { $0.trackTuning.deadZone = (v * 10).rounded() / 10 } }),
+                       in: 0.5...3).frame(width: 240)
+                Text(String(format: "%.1f×", store.config.trackTuning.deadZone ?? 1)).font(.system(size: 12, design: .monospaced)).foregroundStyle(T.inkMuted)
+                    .frame(width: 40, alignment: .leading)
+                Text("Higher lets people shift and sway more before the camera moves.").font(.sans(12)).foregroundStyle(T.inkSubtle)
             }
             labeled("Tilt") {
                 Toggle("", isOn: Binding(get: { store.config.trackTilt }, set: { v in store.update { $0.trackTilt = v } }))
