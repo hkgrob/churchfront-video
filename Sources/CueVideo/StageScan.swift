@@ -4,8 +4,8 @@ import CoreGraphics
 import ImageIO
 import CueATEM
 
-// Stage scan: before a service, with everyone in place (rehearsal or soundcheck), each Canon
-// camera that isn't on Live goes to a wide shot, CueVideo finds everyone in it, and works out
+// Stage scan: before a service, with everyone in place (rehearsal or soundcheck), each camera
+// that isn't on Live goes to a wide shot, CueVideo finds everyone in it, and works out
 // the shot that frames each person from that camera. A person labels them ("Pastor", "Keys"),
 // and CueVideo saves a shot per person per camera and remembers what each one looks like, so
 // auto tracking can follow someone by name for the rest of the day.
@@ -13,6 +13,26 @@ import CueATEM
 // The wide shot is the camera's shot named "Stage" or "Wide" if it has one; otherwise where
 // it's pointing now, zoomed all the way out. Cameras go back to where they were afterwards.
 // A camera that is on Live or auto tracking is left alone.
+//
+// Canon cameras give their position and a still over HTTP. VISCA cameras (PTZOptics, Fomako
+// and others on the same firmware) give their position over VISCA, and the picture is the NDI
+// source set for their switcher input. Their degrees and angle of view come from VISCAUnits,
+// an estimate, so the shots saved for them may need a touch; following by name only needs the
+// pictures, so it works the same.
+
+/// Where a camera points, as the scan needs it: in degrees for the geometry, and in the
+/// camera's own form for going back there.
+struct ScanState {
+    var view: ShotMath.View
+    var limits: ShotMath.Limits
+    var native: PTZPosition
+}
+
+/// Calls back once: the first of an answer and a timeout wins.
+private final class Once {
+    private var done = false
+    func fire() -> Bool { if done { return false }; done = true; return true }
+}
 
 /// Turning a place in a camera's picture into where to point the camera. Canon cameras report
 /// pan and tilt in degrees and their zoom as the horizontal angle of view, so this is exact
@@ -143,7 +163,8 @@ final class StageScan: ObservableObject {
 
     /// Why a camera can't be scanned right now, or nil if it can.
     func blocked(_ c: PTZCamera) -> String? {
-        if c.proto != .canonXC || c.host.isEmpty { return "only Canon cameras report where they point" }
+        if c.host.isEmpty { return "it has no address set" }
+        if c.proto != .canonXC, CameraPicture.of(c) == nil { return "it needs a picture: choose the NDI source for its switcher input in Setup, Sources" }
         if let i = c.atemInput, (booth.atem.state.tally[i] ?? 0) & 1 != 0 { return "it's on Live" }
         if AutoTracker.shared.isTracking(c.id) { return "it's auto tracking" }
         if !booth.ptz.hasControl(c) { return "Churchfront Video doesn't have control of it" }
@@ -163,11 +184,16 @@ final class StageScan: ObservableObject {
         for c in cameras ?? booth.ptz.cameras {
             if let why = blocked(c) { notes.append("\(c.name) was left out: \(why)."); continue }
             progress = "\(c.name): going wide"
-            guard let start = await CanonState.read(c) else { notes.append("\(c.name) was left out: it didn't answer."); continue }
+            // Other cameras' pictures come over NDI: keep this one running through the scan.
+            let feed = c.proto == .canonXC ? nil : CameraPicture.of(c)
+            feed?.retain()
+            defer { feed?.release() }
+            guard let start = await read(c) else { notes.append("\(c.name) was left out: it didn't answer."); continue }
 
             let named = c.shots.first { $0.kind == .position && ["stage", "wide"].contains($0.name.lowercased()) }
-            let wide = named?.position ?? PTZPosition(pan: start.position.pan, tilt: start.position.tilt,
-                                                      zoom: Int(start.limits.fov.upperBound * 100))
+            let wideDegrees = PTZPosition(pan: Int((start.view.pan * 100).rounded()), tilt: Int((start.view.tilt * 100).rounded()),
+                                          zoom: Int(start.limits.fov.upperBound * 100))
+            let wide = named?.position ?? booth.ptz.shotPosition(fromDegrees: wideDegrees, camera: c)
             booth.ptz.go(to: PTZShot(name: "", wide), camera: c.id)
             let there = await settle(c)
             // Let the preview catch up and focus settle before taking the picture.
@@ -176,20 +202,21 @@ final class StageScan: ObservableObject {
             progress = "\(c.name): looking for people"
             var seen: [TrackedPerson] = []
             var picture: CGImage?
-            if blocked(c) == nil, let img = await CanonState.still(c) {
+            if blocked(c) == nil, let img = await still(c, feed) {
                 picture = img
                 seen = await Task.detached(priority: .userInitiated) { AutoTracker.detect(img) }.value
             } else {
                 notes.append("\(c.name): no picture came in, so no one was found on it.")
             }
-            let view = (await CanonState.read(c) ?? there ?? start)
+            let view = (await read(c) ?? there ?? start)
 
             for p in seen.sorted(by: { $0.box.midX < $1.box.midX }) {
                 // Without body landmarks, take the outline as head to waist (about 4.5 times eyes to shoulders).
                 let scale = p.scale ?? Double(p.box.height) / 4.5
                 let v = ShotMath.shot(eye: p.eye, scale: max(0.004, scale), from: view.view,
                                       eyeLine: size.eyeLine, wantScale: size.scale, limits: view.limits)
-                let shot = PTZPosition(pan: Int((v.pan * 100).rounded()), tilt: Int((v.tilt * 100).rounded()), zoom: Int((v.fov * 100).rounded()))
+                let shot = booth.ptz.shotPosition(fromDegrees: PTZPosition(pan: Int((v.pan * 100).rounded()), tilt: Int((v.tilt * 100).rounded()),
+                                                                           zoom: Int((v.fov * 100).rounded())), camera: c)
                 found.append(Person(id: found.count + 1, camera: c.id, cameraName: c.name, thumb: picture.flatMap { Self.thumb($0, p.box) },
                                     shot: shot, rough: p.scale == nil, look: p.appearance, group: -1))
             }
@@ -197,7 +224,7 @@ final class StageScan: ObservableObject {
 
             // Back to where it was, unless it went Live in the meantime: nothing moves on Live.
             if blocked(c) == nil {
-                booth.ptz.go(to: PTZShot(name: "", start.position), camera: c.id)
+                booth.ptz.go(to: PTZShot(name: "", start.native), camera: c.id)
             } else {
                 notes.append("\(c.name) was left on its wide shot because it's now in use.")
             }
@@ -207,15 +234,52 @@ final class StageScan: ObservableObject {
     }
 
     /// Waits for a camera to finish moving: two reads in a row at the same place.
-    private func settle(_ c: PTZCamera) async -> CanonState? {
-        var last: CanonState?
+    private func settle(_ c: PTZCamera) async -> ScanState? {
+        var last: ScanState?
         for n in 0..<40 {
             try? await Task.sleep(nanoseconds: 300_000_000)
-            guard let now = await CanonState.read(c) else { continue }
-            if n >= 2, let l = last, l.position == now.position { return now }
+            guard let now = await read(c) else { continue }
+            if n >= 2, let l = last, l.native == now.native { return now }
             last = now
         }
         return last
+    }
+
+    /// Where a camera points now: a Canon over HTTP, anything else through its PTZ link.
+    private func read(_ c: PTZCamera) async -> ScanState? {
+        if c.proto == .canonXC {
+            guard let s = await CanonState.read(c) else { return nil }
+            return ScanState(view: s.view, limits: s.limits, native: s.position)
+        }
+        let ptz = booth.ptz
+        guard let deg = await ask({ done in ptz.readPosition(camera: c.id, done) }),
+              let native = await ask({ done in ptz.readShotPosition(camera: c.id, done) }) else { return nil }
+        let u = VISCAUnits.ptzOptics
+        var limits = ShotMath.Limits()
+        limits.fov = (u.wideFOV / u.zoomRatio)...u.wideFOV
+        return ScanState(view: ShotMath.View(pan: Double(deg.pan) / 100, tilt: Double(deg.tilt) / 100, fov: Double(deg.zoom) / 100),
+                         limits: limits, native: native)
+    }
+
+    /// A camera's answer, or nil after two seconds without one.
+    private func ask(_ f: (@escaping (PTZPosition?) -> Void) -> Void) async -> PTZPosition? {
+        await withCheckedContinuation { (k: CheckedContinuation<PTZPosition?, Never>) in
+            let once = Once()
+            f { p in if once.fire() { k.resume(returning: p) } }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { if once.fire() { k.resume(returning: nil) } }
+        }
+    }
+
+    /// A still of the wide shot: a Canon's own, or the latest frame of the camera's NDI picture
+    /// (waiting up to 4 s for it to come in).
+    private func still(_ c: PTZCamera, _ feed: CameraPicture?) async -> CGImage? {
+        if c.proto == .canonXC { return await CanonState.still(c) }
+        guard let feed else { return nil }
+        for _ in 0..<20 {
+            if let img = feed.liveImage { return img }
+            try? await Task.sleep(nanoseconds: 200_000_000)
+        }
+        return nil
     }
 
     /// Suggests who is the same person across cameras: each later camera's people are matched

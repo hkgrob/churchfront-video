@@ -3,6 +3,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <unistd.h>
+#include <stdio.h>
 
 // Layouts as in the NDI SDK (Processing.NDI.*.h, version 5 and 6).
 typedef struct { const char *p_ndi_name; const char *p_url_address; } source_t;
@@ -23,12 +25,16 @@ static void *(*f_recv_create_v3)(const recv_create_v3_t *);
 static int (*f_recv_capture_v2)(void *, video_frame_v2_t *, void *, void *, uint32_t);
 static void (*f_recv_free_video_v2)(void *, const video_frame_v2_t *);
 static void (*f_recv_destroy)(void *);
+static int (*f_recv_connections)(void *);
 static void *(*f_send_create)(const send_create_t *);
 static void (*f_send_video_v2)(void *, const video_frame_v2_t *);
 static void (*f_send_destroy)(void *);
 static void *finder;
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static char loaded[1024];
+static char load_error[4096];
+
+const char *ndi_load_error(void) { return load_error; }
 
 #define FOURCC(a,b,c,d) ((uint32_t)(a) | ((uint32_t)(b) << 8) | ((uint32_t)(c) << 16) | ((uint32_t)(d) << 24))
 
@@ -53,12 +59,24 @@ const char *ndi_load(void) {
         // Another app's bundled copy is that app's licence, not ours: only when a developer asks.
         getenv("CUEVIDEO_NDI_BORROW") ? "/Applications/ProPresenter.app/Contents/Frameworks/libndi.dylib" : NULL,
     };
+    load_error[0] = 0;
     for (unsigned i = 0; i < sizeof(paths) / sizeof(paths[0]); i++) {
         if (!paths[i]) continue;
         lib = dlopen(paths[i], RTLD_NOW | RTLD_LOCAL);
         if (lib) { strncpy(loaded, paths[i], sizeof(loaded) - 1); break; }
+        // Note why a library that is there wouldn't load (wrong architecture, blocked by
+        // code signing), so Setup can say so.
+        if (access(paths[i], F_OK) == 0) {
+            const char *e = dlerror();
+            size_t n = strlen(load_error);
+            snprintf(load_error + n, sizeof(load_error) - n, "%s%s: %s", n ? "\n" : "", paths[i], e ? e : "couldn't load");
+        }
     }
-    if (!lib) { pthread_mutex_unlock(&lock); return NULL; }
+    if (!lib) {
+        if (!load_error[0]) snprintf(load_error, sizeof(load_error), "No NDI library found in any of the usual places.");
+        pthread_mutex_unlock(&lock);
+        return NULL;
+    }
     f_initialize = dlsym(lib, "NDIlib_initialize");
     f_find_create_v2 = dlsym(lib, "NDIlib_find_create_v2");
     f_find_wait = dlsym(lib, "NDIlib_find_wait_for_sources");
@@ -67,10 +85,13 @@ const char *ndi_load(void) {
     f_recv_capture_v2 = dlsym(lib, "NDIlib_recv_capture_v2");
     f_recv_free_video_v2 = dlsym(lib, "NDIlib_recv_free_video_v2");
     f_recv_destroy = dlsym(lib, "NDIlib_recv_destroy");
+    f_recv_connections = dlsym(lib, "NDIlib_recv_get_no_connections");
     f_send_create = dlsym(lib, "NDIlib_send_create");
     f_send_video_v2 = dlsym(lib, "NDIlib_send_send_video_v2");
     f_send_destroy = dlsym(lib, "NDIlib_send_destroy");
     if (!f_initialize || !f_find_create_v2 || !f_recv_create_v3 || !f_recv_capture_v2 || !f_initialize()) {
+        snprintf(load_error, sizeof(load_error), "%s loaded, but %s", loaded,
+                 f_initialize ? "NDI wouldn't start on this Mac (its CPU may be too old for this NDI version)" : "it isn't a library CueVideo can use");
         dlclose(lib); lib = NULL; pthread_mutex_unlock(&lock); return NULL;
     }
     pthread_mutex_unlock(&lock);
@@ -139,6 +160,8 @@ void ndi_recv_release(void *recv, void *frame) {
     f_recv_free_video_v2(recv, frame);
     free(frame);
 }
+
+int ndi_recv_connections(void *recv) { return (recv && f_recv_connections) ? f_recv_connections(recv) : -1; }
 
 void ndi_recv_close(void *recv) { if (recv && f_recv_destroy) f_recv_destroy(recv); }
 

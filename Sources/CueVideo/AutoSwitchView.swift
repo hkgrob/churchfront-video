@@ -47,6 +47,8 @@ struct AutoSwitchSetup: View {
             }
         }
         .frame(maxWidth: 760, alignment: .leading)
+        .onAppear { auto.setupShowing += 1 }
+        .onDisappear { auto.setupShowing = max(0, auto.setupShowing - 1) }
     }
 
     private func speakerRow(_ i: Int, _ sp: AutoSwitchSpeaker) -> some View {
@@ -61,8 +63,14 @@ struct AutoSwitchSetup: View {
                 ForEach(ptz.cameras) { c in Text(c.name).tag(c.name) }
             }
             .labelsHidden().frame(width: 140)
-            Stepper("Ch \(sp.channel ?? 1)", value: Binding(get: { sp.channel ?? 1 }, set: { v in edit(i) { $0.channel = v } }), in: 1...40)
-                .font(.sans(12)).frame(width: 100, alignment: .leading)
+            // Their mic's channel on the WING, by the name the sound team gave it there.
+            Picker("", selection: Binding(get: { sp.channel ?? 1 }, set: { v in edit(i) { $0.channel = v } })) {
+                ForEach(1...40, id: \.self) { ch in
+                    Text(meters.names[ch].map { $0.isEmpty ? "Ch \(ch)" : "Ch \(ch) · \($0)" } ?? "Ch \(ch)").tag(ch)
+                }
+            }
+            .labelsHidden().frame(width: 190)
+            .help("The WING channel their mic comes in on. Names show once the WING answers.")
             Text(r.level.map { String(format: "%.0f dB", $0) } ?? "–").font(.system(size: 12, design: .monospaced))
                 .foregroundStyle(r.talking ? T.success : T.inkMuted).frame(width: 56, alignment: .trailing)
             Image(systemName: "hand.raised.fill").font(.system(size: 11)).foregroundStyle(r.hand ? T.success : T.inkSubtle.opacity(0.4))

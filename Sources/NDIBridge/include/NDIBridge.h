@@ -9,6 +9,9 @@
 
 /// Loads and initializes the runtime. Returns the path loaded, or NULL.
 const char *ndi_load(void);
+/// Why the runtime couldn't be loaded, when it couldn't: each NDI library found on this Mac and
+/// what went wrong with it (from dlopen), or that none was found. Empty once loaded.
+const char *ndi_load_error(void);
 /// Names of the NDI sources on the network now (waits up to timeout_ms for
 /// changes). Writes up to max names of 256 bytes each; returns the count.
 int ndi_sources(char *names, int max, int timeout_ms);
@@ -25,6 +28,8 @@ bool ndi_recv_frame(void *recv, int timeout_ms, const uint8_t **data, int *width
 /// which differs from its pixel size when the pixels aren't square. 0 if the sender didn't say.
 float ndi_frame_aspect(void *frame);
 void ndi_recv_release(void *recv, void *frame);
+/// How many senders this receiver is connected to (0 = not connected yet), or -1 if unknown.
+int ndi_recv_connections(void *recv);
 void ndi_recv_close(void *recv);
 
 void *ndi_send_open(const char *name);

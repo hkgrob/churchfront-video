@@ -11,7 +11,7 @@ final class NDIFeed: ObservableObject, @unchecked Sendable {
     @Published private(set) var live = false
     @Published private(set) var hasAlpha = false
     /// The frames' pixel size and the shape the sender says to show them at, for Status.
-    private(set) var shape = ""
+    @Published private(set) var shape = ""
 
     let source: String
     private let lock = NSLock()
@@ -36,12 +36,18 @@ final class NDIFeed: ObservableObject, @unchecked Sendable {
 
     private func receive(_ gen: Int) {
         // The runtime may be missing, or the source not on the network yet: keep trying.
+        // Some senders (and some NDI runtimes, as seen on an Intel Mac with NDI|HX cameras)
+        // never deliver the low-bandwidth preview stream. If nothing arrives on one stream,
+        // try the other.
+        var lowest = true
         while current(gen) {
             let opened = Self.resolve(source, wait: 800)
-            guard let recv = opened.withCString({ ndi_recv_open_bw($0, true) }) else {
+            guard let recv = opened.withCString({ ndi_recv_open_bw($0, lowest) }) else {
                 Thread.sleep(forTimeInterval: 2)
                 continue
             }
+            let openedAt = Date()
+            var gotFrame = false
             var lastShown = Date.distantPast, lastFrame = Date(), lastLook = Date()
             while current(gen) {
                 var data: UnsafePointer<UInt8>?
@@ -49,7 +55,13 @@ final class NDIFeed: ObservableObject, @unchecked Sendable {
                 var alpha = false
                 var frame: UnsafeMutableRawPointer?
                 guard ndi_recv_frame_alpha(recv, 250, &data, &w, &h, &stride, &alpha, &frame), let data else {
-                    if Date().timeIntervalSince(lastFrame) > 2 { DispatchQueue.main.async { if self.current(gen) { self.live = false } } }
+                    if Date().timeIntervalSince(lastFrame) > 2 {
+                        let links = ndi_recv_connections(recv)
+                        let why = links == 0 ? "not connected to the sender" : "connected, but no video arriving"
+                        let note = "\(why) (\(lowest ? "preview" : "full") stream)"
+                        DispatchQueue.main.async { if self.current(gen) { if self.live { self.live = false }; if self.shape != note { self.shape = note } } }
+                    }
+                    if !gotFrame, Date().timeIntervalSince(openedAt) > 5 { lowest.toggle(); break }
                     // No picture for a while: the sender may be back under another computer
                     // name (see resolve). If so, close this and open that.
                     if Date().timeIntervalSince(lastFrame) > 4, Date().timeIntervalSince(lastLook) > 3 {
@@ -59,6 +71,7 @@ final class NDIFeed: ObservableObject, @unchecked Sendable {
                     continue
                 }
                 lastFrame = Date()
+                gotFrame = true
                 // A preview doesn't need every frame: about 20 a second is plenty.
                 if lastFrame.timeIntervalSince(lastShown) >= 0.05 {
                     lastShown = lastFrame
@@ -185,6 +198,9 @@ struct NDIVideo: View {
                     ProgressView().controlSize(.small)
                     Text(feed.image == nil ? "Waiting for \(NDIMonitor.shortName(source))" : "Picture stopped")
                         .font(.sans(11)).foregroundStyle(T.inkMuted).lineLimit(1).minimumScaleFactor(0.7)
+                    if feed.shape.contains("stream") {
+                        Text(feed.shape).font(.sans(10)).foregroundStyle(T.inkMuted).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                 }
                 .padding(T.s2)
                 .background(RoundedRectangle(cornerRadius: T.rMD).fill(Color.black.opacity(0.6)))

@@ -11,6 +11,10 @@ final class NDIMonitor: ObservableObject, @unchecked Sendable {
     @Published private(set) var sources: [String] = []
     @Published private(set) var source: String?
     @Published private(set) var hasRuntime = true
+    /// The NDI library in use (which file), for Setup, so a missing or wrong runtime is easy to see.
+    @Published private(set) var runtimePath: String?
+    /// Why NDI couldn't be loaded, if it couldn't.
+    @Published private(set) var loadError: String?
     @Published private(set) var receiving = false
 
     private let lock = NSLock()
@@ -22,10 +26,13 @@ final class NDIMonitor: ObservableObject, @unchecked Sendable {
 
     func scan() {
         DispatchQueue.global(qos: .utility).async {
-            guard ndi_load() != nil else {
-                DispatchQueue.main.async { self.hasRuntime = false }
+            guard let lib = ndi_load() else {
+                let why = String(cString: ndi_load_error())
+                DispatchQueue.main.async { self.hasRuntime = false; self.runtimePath = nil; self.loadError = why.isEmpty ? nil : why }
                 return
             }
+            let path = String(cString: lib)
+            DispatchQueue.main.async { if self.runtimePath != path { self.runtimePath = path } }
             var buf = [CChar](repeating: 0, count: 256 * 64)
             let n = Int(ndi_sources(&buf, 64, 1500))
             let names = (0..<n).map { i in buf.withUnsafeBufferPointer { String(cString: $0.baseAddress! + i * 256) } }

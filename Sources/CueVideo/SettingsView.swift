@@ -664,6 +664,7 @@ struct NDIPicker: View {
             Divider()
             if !ndi.hasRuntime {
                 Text("NDI isn't installed on this Mac (install NDI Tools)")
+                if let why = ndi.loadError { ForEach(why.split(separator: "\n").map(String.init), id: \.self) { Text($0) } }
             } else if ndi.sources.isEmpty {
                 Text("No NDI sources found yet")
             }
@@ -671,6 +672,7 @@ struct NDIPicker: View {
                 Button { set(n) } label: { Text(NDIMonitor.shortName(n)) + Text(n == selection ? "  ✓" : "") }
             }
             Divider()
+            if let p = ndi.runtimePath { Text("NDI library: \(p)") }
             Button("Look again") { ndi.scan() }
         }
         .onAppear { ndi.scan() }

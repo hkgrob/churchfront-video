@@ -270,6 +270,20 @@ public struct VISCAUnits {
         wideFOV * pow(1 / zoomRatio, min(1, max(0, Double(zoom) / zoomMax)))
     }
 
+    /// The zoom position that gives this horizontal angle of view (the inverse of fov(zoom:)).
+    public func zoom(fov: Double) -> Int {
+        let f = min(wideFOV, max(wideFOV / zoomRatio, fov))
+        return Int((log(wideFOV / f) / log(zoomRatio) * zoomMax).rounded())
+    }
+
+    /// From a Canon-style position (hundredths of a degree; zoom as the angle of view in
+    /// hundredths of a degree) back to this camera's own counts, for goTo.
+    public func counts(from p: PTZPosition) -> PTZPosition {
+        PTZPosition(pan: Int((Double(p.pan) / 100 * countsPerDegree).rounded()),
+                    tilt: Int((Double(p.tilt) / 100 * countsPerDegree).rounded()),
+                    zoom: zoom(fov: Double(p.zoom) / 100))
+    }
+
     /// As a Canon reports it: pan and tilt in hundredths of a degree (right and up positive),
     /// zoom as the horizontal angle of view in hundredths of a degree.
     public func position(pan: Int, tilt: Int, zoom: Int) -> PTZPosition {
@@ -1077,6 +1091,18 @@ public final class PTZController: ObservableObject {
     /// horizontal angle of view in hundredths of a degree), on main; nil if it can't say.
     public func readPosition(camera: UUID, _ done: @escaping (PTZPosition?) -> Void) {
         with(camera) { $0.readPosition { p in DispatchQueue.main.async { done(p) } } }
+    }
+
+    /// Where a camera is now in the form a saved shot keeps (Canon: as readPosition; VISCA:
+    /// the camera's own counts), on main; nil if it can't say.
+    public func readShotPosition(camera: UUID, _ done: @escaping (PTZPosition?) -> Void) {
+        with(camera) { $0.readShotPosition { p in DispatchQueue.main.async { done(p) } } }
+    }
+
+    /// A position in degrees (as readPosition gives it) in the form goTo and saved shots take
+    /// for this camera: unchanged for Canon, the camera's own counts for VISCA.
+    public func shotPosition(fromDegrees p: PTZPosition, camera: PTZCamera) -> PTZPosition {
+        camera.proto == .canonXC ? p : VISCAUnits.ptzOptics.counts(from: p)
     }
 
     /// Raw VISCA to one camera, with every message it sends back in the next `wait` seconds.

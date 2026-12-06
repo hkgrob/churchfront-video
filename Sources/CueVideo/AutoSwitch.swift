@@ -28,13 +28,16 @@ final class AutoSwitch: ObservableObject {
     private var lastSwitch = Date.distantPast
     private var expected: Int?                    // the input it last put on Live
     private var seenProgram: Int?
+    /// How many Setup cards showing levels are on screen. The WING is only listened to while
+    /// Auto switch is on or one of these is showing, so it costs no network otherwise.
+    var setupShowing = 0
 
     private var booth: Booth { Booth.shared }
     private var cfg: AutoSwitchConfig { booth.store.config.autoSwitch }
 
     private init() {}
 
-    /// Starts watching the WING whenever speakers are set, so Setup shows their levels.
+    /// Checks every 0.1 s. Watches the WING only while armed, or while Setup shows the levels.
     func attach() {
         timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
     }
@@ -87,7 +90,7 @@ final class AutoSwitch: ObservableObject {
     private func tick() {
         let speakers = resolved()
         let meters = WingMeters.shared
-        if speakers.isEmpty { if meters.state != "Off" { meters.stop() }; return }
+        if speakers.isEmpty || (!armed && setupShowing == 0) { if meters.state != "Off" { meters.stop() }; return }
         meters.watch(host: cfg.wingHost ?? AutoSwitchConfig.defaultWingHost, channels: speakers.map(\.channel))
         let now = Date()
         let level = cfg.talkLevel ?? -40

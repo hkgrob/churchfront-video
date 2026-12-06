@@ -12,6 +12,15 @@ final class AutoSwitchTests: XCTestCase {
         XCTAssertEqual(Array(e[3...5]), [0xdf, 0xde, 0x01])
     }
 
+    /// Asking for a channel name and reading the answer, as in the WING protocol document.
+    func testOSCNames() {
+        XCTAssertEqual(WingMeters.oscString("/ch/1/name"), Array("/ch/1/name".utf8) + [0, 0])
+        let reply = WingMeters.oscString("/ch/12/name") + WingMeters.oscString(",s") + WingMeters.oscString("Pastor HH")
+        let r = WingMeters.oscReply(reply)
+        XCTAssertEqual(r?.0, "/ch/12/name")
+        XCTAssertEqual(r?.1, "Pastor HH")
+    }
+
     /// A hand held to the mouth counts; an arm hanging or a hand on the chest doesn't.
     func testMicHeld() {
         let eye = CGPoint(x: 0.5, y: 0.3)

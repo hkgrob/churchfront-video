@@ -12,6 +12,8 @@ final class WingMeters: ObservableObject {
 
     /// Input level of each watched channel (counted from 1), in dBFS: the louder of left and right.
     @Published private(set) var levels: [Int: Double] = [:]
+    /// Each channel's name as set on the WING (1 to 40), read over OSC, for picking a speaker's mic.
+    @Published private(set) var names: [Int: String] = [:]
     /// When the last meter packet came in.
     @Published private(set) var lastPacket: Date?
     @Published private(set) var state = "Off"
@@ -25,6 +27,8 @@ final class WingMeters: ObservableObject {
     private var replies: [NWConnection] = []
     private var timer: Timer?
     private var retryAt = Date.distantPast
+    private var osc: NWConnection?
+    private var namesAt = Date.distantPast
     /// Report id this app's meter collection goes by (the console echoes it on each packet).
     private let reportID: UInt32 = 0x4356_0001
 
@@ -42,6 +46,7 @@ final class WingMeters: ObservableObject {
         }
         guard !h.isEmpty, !chans.isEmpty else { say(h.isEmpty ? "No WING address set" : "No mic channels set"); return }
         if tcp == nil, Date() >= retryAt { connect() }
+        if Date().timeIntervalSince(namesAt) > 30 { fetchNames() }
         if timer == nil {
             timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in self?.renew() }
         }
@@ -49,6 +54,8 @@ final class WingMeters: ObservableObject {
 
     func stop() {
         timer?.invalidate(); timer = nil
+        osc?.cancel(); osc = nil
+        namesAt = .distantPast
         tcp?.cancel(); tcp = nil
         udp?.cancel(); udp = nil; udpPort = nil
         for r in replies { r.cancel() }
@@ -56,6 +63,55 @@ final class WingMeters: ObservableObject {
         levels = [:]
         lastPacket = nil
         say("Off")
+    }
+
+    /// Asks the WING for every channel's name over OSC (UDP 2223, "/ch/N/name"). Answers come
+    /// back on the same link; names that never come back are left out.
+    func fetchNames() {
+        guard !host.isEmpty else { return }
+        namesAt = Date()
+        osc?.cancel()
+        let c = NWConnection(host: NWEndpoint.Host(host), port: 2223, using: .udp)
+        osc = c
+        c.stateUpdateHandler = { [weak self] st in
+            guard let self, self.osc === c, case .ready = st else { return }
+            for ch in 1...40 { c.send(content: Data(Self.oscString("/ch/\(ch)/name")), completion: .idempotent) }
+            self.receiveNames(c)
+        }
+        c.start(queue: .main)
+    }
+
+    private func receiveNames(_ c: NWConnection) {
+        c.receiveMessage { [weak self] data, _, _, err in
+            guard let self, self.osc === c else { return }
+            if let data, let reply = Self.oscReply([UInt8](data)),
+               reply.0.hasPrefix("/ch/"), reply.0.hasSuffix("/name"),
+               let ch = Int(reply.0.dropFirst(4).dropLast(5)) {
+                var n = self.names
+                n[ch] = reply.1.trimmingCharacters(in: .whitespaces)
+                if n != self.names { self.names = n }
+            }
+            if err == nil { self.receiveNames(c) }
+        }
+    }
+
+    /// An OSC string: the text, a zero, padded with zeros to a multiple of 4 bytes.
+    static func oscString(_ s: String) -> [UInt8] {
+        var b = Array(s.utf8) + [0]
+        while b.count % 4 != 0 { b.append(0) }
+        return b
+    }
+
+    /// The address and first string argument of an OSC reply ("/ch/1/name", ",s", "Pastor").
+    static func oscReply(_ b: [UInt8]) -> (String, String)? {
+        func string(at i: Int) -> (String, Int)? {
+            guard i < b.count, let end = b[i...].firstIndex(of: 0) else { return nil }
+            let s = String(decoding: b[i..<end], as: UTF8.self)
+            return (s, (end + 4) / 4 * 4)
+        }
+        guard let a = string(at: 0), let t = string(at: a.1), t.0.hasPrefix(","),
+              t.0.dropFirst().first == "s", let v = string(at: t.1) else { return nil }
+        return (a.0, v.0)
     }
 
     /// True when meter packets are coming in.

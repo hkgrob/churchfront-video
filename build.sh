@@ -4,8 +4,11 @@
 set -e
 cd "$(dirname "$0")"
 MODE=${1:-release}
-swift build -c $MODE
-BIN="$(swift build -c $MODE --show-bin-path)/CueVideo"
+# UNIVERSAL=1 builds for both Apple silicon and Intel Macs in one app.
+ARCHFLAGS=()
+[ -n "$UNIVERSAL" ] && ARCHFLAGS=(--arch arm64 --arch x86_64)
+swift build -c $MODE $ARCHFLAGS
+BIN="$(swift build -c $MODE $ARCHFLAGS --show-bin-path)/CueVideo"
 APP="Churchfront Video.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
