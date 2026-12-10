@@ -190,7 +190,7 @@ final class AutoTracker: ObservableObject {
     private var waiters: [UUID: [(String?) -> Void]] = [:]
     /// The follow shot last picked for each camera (Close, Waist or Full), kept while the app
     /// runs: clicking someone new, or turning Track off and on, frames them the same way.
-    private var chosenSize: [UUID: ShotSize] = [:]
+    private(set) var chosenSize: [UUID: ShotSize] = [:]
     private var timer: Timer?
     // Concurrent, so cameras tracking at once each get their own frames looked at; `busy` keeps
     // one frame per camera in flight.

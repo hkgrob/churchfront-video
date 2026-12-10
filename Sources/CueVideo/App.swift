@@ -156,6 +156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         booth.store.attach(booth)
         AutoTracker.shared.attach()
         AutoSwitch.shared.attach()
+        Gamepad.shared.attach()
         // Claude's way in (through the CueVideo MCP server). Not during self-tests, which
         // may run beside the real app.
         if !booth.store.readOnly { ControlServer.shared.start() }

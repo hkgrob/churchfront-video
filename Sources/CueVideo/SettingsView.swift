@@ -87,6 +87,7 @@ struct SetupTab: View {
             case .tracking:
                 tracking
                 AutoSwitchSetup()
+                GamepadSetup()
             case .assistant: AssistantSetup()
             case .file: configFile
             }

@@ -31,4 +31,14 @@ final class AutoSwitchTests: XCTestCase {
         XCTAssertFalse(AutoTracker.micHeld(eye: eye, wrists: [CGPoint(x: 0.75, y: 0.35)], scale: sc))   // out to the side
         XCTAssertFalse(AutoTracker.micHeld(eye: eye, wrists: [CGPoint(x: 0.52, y: 0.38)], scale: nil))
     }
+
+    /// The controller stick ignores drift near the middle, is gentle just past it and full at the edge.
+    func testGamepadShape() {
+        XCTAssertEqual(Gamepad.shape(0.1), 0)
+        XCTAssertEqual(Gamepad.shape(-0.14), 0)
+        XCTAssertEqual(Gamepad.shape(1), 1, accuracy: 1e-9)
+        XCTAssertEqual(Gamepad.shape(-1), -1, accuracy: 1e-9)
+        XCTAssertLessThan(Gamepad.shape(0.5), 0.5)
+        XCTAssertGreaterThan(Gamepad.shape(0.5), 0)
+    }
 }
