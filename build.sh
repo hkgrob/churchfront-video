@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Builds "Churchfront Video.app" (release) next to this script.
+# Builds "HC Switcher.app" (release) next to this script.
 # The executable inside, the bundle ID and the MCP binary keep their CueVideo names on purpose.
 set -e
 cd "$(dirname "$0")"
@@ -9,7 +9,7 @@ ARCHFLAGS=()
 [ -n "$UNIVERSAL" ] && ARCHFLAGS=(--arch arm64 --arch x86_64)
 swift build -c $MODE $ARCHFLAGS
 BIN="$(swift build -c $MODE $ARCHFLAGS --show-bin-path)/CueVideo"
-APP="Churchfront Video.app"
+APP="HC Switcher.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/CueVideo"
@@ -21,8 +21,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>Churchfront Video</string>
-  <key>CFBundleDisplayName</key><string>Churchfront Video</string>
+  <key>CFBundleName</key><string>HC Switcher</string>
+  <key>CFBundleDisplayName</key><string>HC Switcher</string>
   <key>CFBundleIdentifier</key><string>com.churchfront.cuevideo</string>
   <key>CFBundleExecutable</key><string>CueVideo</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -32,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
-  <key>NSLocalNetworkUsageDescription</key><string>Churchfront Video controls your ATEM switcher and PTZ cameras and shows NDI video from your network.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>HC Switcher controls your ATEM switcher and PTZ cameras and shows NDI video from your network.</string>
   <key>NSBonjourServices</key><array><string>_ndi._tcp</string><string>_blackmagic._tcp</string><string>_http._tcp</string></array>
 </dict>
 </plist>

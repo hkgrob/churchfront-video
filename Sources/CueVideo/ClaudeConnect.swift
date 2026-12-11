@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-/// Adds Churchfront Video to the Claude desktop app, so a church's Claude can set it up and
+/// Adds HC Switcher to the Claude desktop app, so a church's Claude can set it up and
 /// run it (through cuevideo-mcp, inside this app). One button in Setup > AI assistant.
 ///
 /// Claude Desktop reads its local connectors from
@@ -56,7 +56,7 @@ enum ClaudeConnect {
     /// or nil when it worked.
     @discardableResult
     static func connect() -> String? {
-        if runningFromTemporaryPlace { return "Move Churchfront Video to your Applications folder and open it from there first." }
+        if runningFromTemporaryPlace { return "Move HC Switcher to your Applications folder and open it from there first." }
         let fm = FileManager.default
         let exists = fm.fileExists(atPath: configURL.path)
         var config: [String: Any] = [:]
@@ -99,5 +99,5 @@ enum ClaudeConnect {
     }
 
     /// What to say to Claude after connecting.
-    static let firstPrompt = "Help me set up Churchfront Video for our church. Find our ATEM switcher and PTZ cameras on the network, check with me which camera is which, and set them up."
+    static let firstPrompt = "Help me set up HC Switcher for our church. Find our ATEM switcher and PTZ cameras on the network, check with me which camera is which, and set them up."
 }

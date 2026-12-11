@@ -1,6 +1,6 @@
 #!/bin/zsh
-# Builds "Churchfront Video.app" signed with your Developer ID and notarized by Apple, so it
-# opens on any Mac (Apple silicon or Intel) without a warning. Makes "Churchfront Video.zip" to copy to the other Mac.
+# Builds "HC Switcher.app" signed with your Developer ID and notarized by Apple, so it
+# opens on any Mac (Apple silicon or Intel) without a warning. Makes "HC Switcher.zip" to copy to the other Mac.
 #
 # One-time setup on this Mac:
 #   1. A "Developer ID Application" certificate in your keychain (Xcode > Settings > Accounts >
@@ -20,7 +20,7 @@ echo "Signing as: $SIGN_ID"
 
 # One app for both Apple silicon and Intel Macs.
 UNIVERSAL=1 ./build.sh release
-APP="Churchfront Video.app"
+APP="HC Switcher.app"
 echo "Built for: $(lipo -archs "$APP/Contents/MacOS/CueVideo")"
 
 # Sign the inside first, then the app, with the hardened runtime and a secure timestamp (both
@@ -29,7 +29,7 @@ codesign --force --options runtime --timestamp --sign "$SIGN_ID" "$APP/Contents/
 codesign --force --options runtime --timestamp --entitlements CueVideo.entitlements --sign "$SIGN_ID" "$APP"
 codesign --verify --strict --verbose=2 "$APP"
 
-ZIP="Churchfront Video.zip"
+ZIP="HC Switcher.zip"
 rm -f "$ZIP"
 ditto -c -k --keepParent "$APP" "$ZIP"
 echo "Sending to Apple for notarization (usually a few minutes)…"

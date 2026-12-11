@@ -14,7 +14,7 @@ import CueATEM
 ///   X                 start or stop auto tracking on the camera on Next
 ///   Y                 Auto switch on or off
 ///
-/// As with the keyboard, it only acts in the Operator view while Churchfront Video is in front
+/// As with the keyboard, it only acts in the Operator view while HC Switcher is in front
 /// and no dialog is showing, and only the camera on Next moves, never the one on Live.
 final class Gamepad: ObservableObject {
     static let shared = Gamepad()
@@ -132,7 +132,7 @@ struct GamepadSetup: View {
     @ObservedObject var pad = Gamepad.shared
 
     var body: some View {
-        Card(title: "Game controller", help: "Plug an Xbox controller in over USB (macOS 15 or later) or pair one on Bluetooth. It works in the Operator view while Churchfront Video is in front, and only moves the camera on Next.") {
+        Card(title: "Game controller", help: "Plug an Xbox controller in over USB (macOS 15 or later) or pair one on Bluetooth. It works in the Operator view while HC Switcher is in front, and only moves the camera on Next.") {
             Text(pad.connected.map { "Connected: \($0)" } ?? "No controller connected")
                 .font(.sans(12)).foregroundStyle(pad.connected == nil ? T.inkSubtle : T.success)
             VStack(alignment: .leading, spacing: 4) {

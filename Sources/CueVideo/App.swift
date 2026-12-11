@@ -37,7 +37,7 @@ final class Booth: ObservableObject {
     }
     private var heldArrows: Set<UInt16> = []
     /// The title of the volunteer's window (the WindowGroup in CueVideoApp).
-    static let mainWindowTitle = "Churchfront Video"
+    static let mainWindowTitle = "HC Switcher"
 
     /// Lets go of any arrow keys being held and stops that camera. Used when the key release
     /// may never reach CueVideo: another window or another app came to the front.
@@ -103,7 +103,7 @@ final class Booth: ObservableObject {
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitor: Any?
-    /// Keeps the display awake (no dimming, sleep or screen saver) while Churchfront Video is
+    /// Keeps the display awake (no dimming, sleep or screen saver) while HC Switcher is
     /// the app in front, so the operator's screen never goes dark mid-service. Let go as soon
     /// as another app comes forward, so the Mac sleeps as usual otherwise.
     private var awake: NSObjectProtocol?
@@ -111,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func stayAwake(_ on: Bool) {
         if on, awake == nil {
             awake = ProcessInfo.processInfo.beginActivity(options: [.idleDisplaySleepDisabled, .userInitiated],
-                                                          reason: "Churchfront Video is in front: keep the operator's screen on")
+                                                          reason: "HC Switcher is in front: keep the operator's screen on")
         } else if !on, let a = awake {
             ProcessInfo.processInfo.endActivity(a)
             awake = nil
